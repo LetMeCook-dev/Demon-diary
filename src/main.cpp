@@ -2,6 +2,7 @@
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/ui/BasedButtonSprite.hpp>
+#include <Geode/ui/Button.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
 #include <chrono>
@@ -122,6 +123,100 @@ namespace {
         });
         Mod::get()->setSavedValue("playtime", all);
     }
+
+    // ---- Opening a level ----
+
+    void openLevel(int id) {
+        auto director = CCDirector::get();
+
+        // RobTop's own demons (Clubstep, Deadlocked...) live on the main level screen
+        if (id <= 22) {
+            director->replaceScene(CCTransitionFade::create(.5f, LevelSelectLayer::scene(id - 1)));
+            return;
+        }
+
+        CCScene* scene = nullptr;
+        if (auto level = GameLevelManager::get()->getSavedLevel(id)) {
+            scene = LevelInfoLayer::scene(level, false);
+        }
+        else {
+            // Not saved in the game any more, so look it up online
+            scene = LevelBrowserLayer::scene(GJSearchObject::create(SearchType::Search, std::to_string(id)));
+        }
+        director->pushScene(CCTransitionFade::create(.5f, scene));
+    }
+
+    // ---- The page for one demon ----
+
+    class DemonPopup : public Popup {
+    protected:
+        static constexpr float WIDTH = 300.f;
+        static constexpr float HEIGHT = 210.f;
+
+        bool init(diary::Entry const& e, std::string const& dateFormat, Popup* diaryPopup) {
+            if (!Popup::init(WIDTH, HEIGHT)) return false;
+            this->setTitle(e.name);
+            m_title->setLimitLabelWidth(230.f, .7f, .1f);
+
+            this->addText("by " + e.creator, "goldFont.fnt", .5f, { WIDTH / 2, HEIGHT - 40.f }, .5f, 230.f);
+
+            if (auto face = GJDifficultySprite::create(e.face, GJDifficultyName::Long)) {
+                auto size = face->getContentSize();
+                face->setScale(62.f / std::max({ size.width, size.height, 1.f }));
+                face->setPosition({ 62.f, 118.f });
+                m_mainLayer->addChild(face);
+            }
+
+            auto time = diary::duration(e.seconds);
+            if (e.partial && e.seconds >= 1) time += "+";
+            this->addLine("Beaten", diary::date(e.date, dateFormat), 146.f);
+            this->addLine("Attempts", diary::number(e.attempts), 127.f);
+            this->addLine("Time", time, 108.f);
+            this->addLine("Level ID", std::to_string(e.id), 89.f);
+
+            auto sprite = CCSprite::createWithSpriteFrameName("GJ_playBtn2_001.png");
+            if (!sprite) return true;
+            sprite->setScale(56.f / std::max(sprite->getContentHeight(), 1.f));
+            auto play = Button::createWithNode(sprite, [this, diaryPopup, id = e.id](auto) {
+                // Copied, because closing the windows deletes this button
+                auto level = id;
+                diaryPopup->onClose(nullptr);
+                this->onClose(nullptr);
+                openLevel(level);
+            });
+            play->setPosition({ WIDTH / 2, 42.f });
+            m_mainLayer->addChild(play);
+            return true;
+        }
+
+        CCLabelBMFont* addText(
+            std::string const& text, char const* font, float scale,
+            CCPoint position, float anchorX, float maxWidth
+        ) {
+            auto label = CCLabelBMFont::create(text.c_str(), font);
+            label->setAnchorPoint({ anchorX, .5f });
+            label->setPosition(position);
+            label->limitLabelWidth(maxWidth, scale, .1f);
+            m_mainLayer->addChild(label);
+            return label;
+        }
+
+        void addLine(char const* name, std::string const& value, float y) {
+            this->addText(name, "goldFont.fnt", .45f, { 115.f, y }, 0.f, 60.f);
+            this->addText(value, "bigFont.fnt", .38f, { WIDTH - 20.f, y }, 1.f, 98.f);
+        }
+
+    public:
+        static DemonPopup* create(diary::Entry const& e, std::string const& dateFormat, Popup* diaryPopup) {
+            auto popup = new DemonPopup();
+            if (popup->init(e, dateFormat, diaryPopup)) {
+                popup->autorelease();
+                return popup;
+            }
+            delete popup;
+            return nullptr;
+        }
+    };
 
     // ---- The diary window ----
 
@@ -264,13 +359,25 @@ namespace {
 
             auto time = diary::duration(e.seconds);
             if (e.partial && e.seconds >= 1) time += "+";
-            auto right = LIST_WIDTH - 10.f;
-            auto date = this->addText(row, diary::date(e.date, m_dateFormat), "bigFont.fnt", .35f, { right, 34.f }, 1.f, 140.f);
+            auto right = LIST_WIDTH - 46.f;
+            auto date = this->addText(row, diary::date(e.date, m_dateFormat), "bigFont.fnt", .35f, { right, 34.f }, 1.f, 118.f);
             if (e.date == 0) date->setOpacity(130);
-            this->addText(row, diary::number(e.attempts) + (e.attempts == 1 ? " attempt" : " attempts"), "bigFont.fnt", .3f, { right, 21.f }, 1.f, 140.f)
+            this->addText(row, diary::number(e.attempts) + (e.attempts == 1 ? " attempt" : " attempts"), "bigFont.fnt", .3f, { right, 21.f }, 1.f, 118.f)
                 ->setColor({ 255, 210, 90 });
-            this->addText(row, "Time: " + time, "bigFont.fnt", .3f, { right, 9.f }, 1.f, 140.f)
+            this->addText(row, "Time: " + time, "bigFont.fnt", .3f, { right, 9.f }, 1.f, 118.f)
                 ->setColor({ 130, 225, 255 });
+
+            if (auto sprite = CCSprite::createWithSpriteFrameName("GJ_playBtn2_001.png")) {
+                sprite->setScale(28.f / std::max(sprite->getContentHeight(), 1.f));
+                auto open = Button::createWithNode(sprite, [this, e](auto) {
+                    if (auto popup = DemonPopup::create(e, m_dateFormat, this)) popup->show();
+                });
+                // Lets you still scroll when you start dragging on the button
+                open->setSwallowTouches(false);
+                open->setDragCancelDistance(8.f);
+                open->setPosition({ LIST_WIDTH - 23.f, ROW_HEIGHT / 2 });
+                row->addChild(open);
+            }
             return row;
         }
 
