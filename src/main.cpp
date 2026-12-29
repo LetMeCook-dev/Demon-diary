@@ -161,7 +161,8 @@ namespace {
                 seconds += e.seconds;
             }
             auto text = fmt::format(
-                "{} demons   {} attempts", diary::number(m_entries.size()), diary::number(attempts)
+                "{} {}   {} attempts", diary::number(m_entries.size()),
+                m_entries.size() == 1 ? "demon" : "demons", diary::number(attempts)
             );
             if (seconds >= 1) text += "   " + diary::duration(seconds);
             this->addText(m_mainLayer, text, "bigFont.fnt", .35f, { WIDTH / 2, HEIGHT - 42.f }, .5f, 380.f);
@@ -173,6 +174,8 @@ namespace {
             m_mainLayer->addChild(background);
 
             m_list = ScrollLayer::create(CCSize { LIST_WIDTH, LIST_HEIGHT });
+            // Geode places scroll lists by their center unless told otherwise
+            m_list->setAnchorPoint({ 0.f, 0.f });
             m_list->setPosition({ left, bottom });
             m_mainLayer->addChild(m_list);
 
@@ -264,7 +267,7 @@ namespace {
             auto right = LIST_WIDTH - 10.f;
             auto date = this->addText(row, diary::date(e.date, m_dateFormat), "bigFont.fnt", .35f, { right, 34.f }, 1.f, 140.f);
             if (e.date == 0) date->setOpacity(130);
-            this->addText(row, diary::number(e.attempts) + " attempts", "bigFont.fnt", .3f, { right, 21.f }, 1.f, 140.f)
+            this->addText(row, diary::number(e.attempts) + (e.attempts == 1 ? " attempt" : " attempts"), "bigFont.fnt", .3f, { right, 21.f }, 1.f, 140.f)
                 ->setColor({ 255, 210, 90 });
             this->addText(row, "Time: " + time, "bigFont.fnt", .3f, { right, 9.f }, 1.f, 140.f)
                 ->setColor({ 130, 225, 255 });
