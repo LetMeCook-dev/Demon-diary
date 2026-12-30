@@ -2,8 +2,11 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <charconv>
 #include <ctime>
+#include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace diary {
@@ -18,6 +21,21 @@ struct Entry {
     double seconds = 0;     // time played, 0 = unknown
     bool partial = false;   // was played before the mod started counting
 };
+
+inline bool blank(std::string const& text) {
+    return text.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
+// The game sometimes keeps a beaten level without its name or creator
+inline bool needsInfo(Entry const& e) { return blank(e.name) || blank(e.creator); }
+
+inline std::string shownName(Entry const& e) {
+    return blank(e.name) ? "Level " + std::to_string(e.id) : e.name;
+}
+
+inline std::string shownCreator(Entry const& e) {
+    return blank(e.creator) ? "Unknown" : e.creator;
+}
 
 enum class Sort { Newest, Hardest, Attempts, Time };
 
@@ -41,6 +59,69 @@ inline int faceFor(int demonDifficulty) {
         case 6: return 10;
         default: return 6;
     }
+}
+
+struct Info {
+    std::string name;
+    std::string creator;
+    int face = 0; // 0 = not a demon, so leave the face alone
+};
+
+inline std::vector<std::string_view> split(std::string_view text, char by) {
+    std::vector<std::string_view> parts;
+    while (true) {
+        auto at = text.find(by);
+        parts.push_back(text.substr(0, at));
+        if (at == std::string_view::npos) return parts;
+        text.remove_prefix(at + 1);
+    }
+}
+
+inline int toInt(std::string_view text) {
+    int value = 0;
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return value;
+}
+
+// Reads the server's search answer: "levels#creators#songs#...", keyed by level ID
+inline std::map<int, Info> parseSearch(std::string_view response) {
+    std::map<int, Info> found;
+    auto sections = split(response, '#');
+    if (sections.size() < 2) return found; // an error like "-1"
+
+    std::map<int, std::string> creators;
+    for (auto creator : split(sections[1], '|')) {
+        auto parts = split(creator, ':'); // userID:username:accountID
+        if (parts.size() >= 2) creators[toInt(parts[0])] = std::string(parts[1]);
+    }
+
+    for (auto level : split(sections[0], '|')) {
+        auto parts = split(level, ':'); // key:value:key:value
+        std::map<int, std::string_view> keys;
+        for (size_t i = 0; i + 1 < parts.size(); i += 2) keys[toInt(parts[i])] = parts[i + 1];
+
+        auto id = toInt(keys[1]);
+        if (id <= 0) continue;
+        Info info;
+        info.name = std::string(keys[2]);
+        if (auto it = creators.find(toInt(keys[6])); it != creators.end()) info.creator = it->second;
+        if (toInt(keys[17]) != 0) info.face = faceFor(toInt(keys[43]));
+        found[id] = info;
+    }
+    return found;
+}
+
+// Fills in what is missing, returns true if anything changed
+inline bool fillMissing(std::vector<Entry>& list, std::map<int, Info> const& found) {
+    bool changed = false;
+    for (auto& e : list) {
+        auto it = found.find(e.id);
+        if (it == found.end() || !needsInfo(e)) continue;
+        if (blank(e.name) && !blank(it->second.name)) { e.name = it->second.name; changed = true; }
+        if (blank(e.creator) && !blank(it->second.creator)) { e.creator = it->second.creator; changed = true; }
+        if (it->second.face != 0 && it->second.face != e.face) { e.face = it->second.face; changed = true; }
+    }
+    return changed;
 }
 
 inline void sort(std::vector<Entry>& list, Sort by) {
